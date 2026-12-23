@@ -2,6 +2,8 @@
 
 Planetario interattivo in italiano: stelle, costellazioni, Luna e pianeti visti dalla tua posizione, con una visita guidata, i miti delle costellazioni e testi per adulti e per bambini.
 
+Sul telefono, "Segui il telefono" orienta la mappa con bussola e giroscopio.
+
 La posizione GPS viene usata solo nel browser: non viene salvata né inviata.
 
 ## Pubblicarlo con GitHub Pages

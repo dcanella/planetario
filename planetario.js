@@ -175,6 +175,16 @@ function draw(){
   for(const c of cons)if(!(sel&&sel.id===c.id)&&(MITI[c.id]||V.fov<60)&&!(major&&!(FAME[c.id]>4)))label(c.c,c.n,0,{f:`${17+big}px Marcellus,Georgia,serif`,c:1,col:"#b9d9d4"});
   for(const s of stars){if(s.m>3.3)break;if(s.n&&(s.m<(V.fov<50?3.3:V.fov<75?1.7:1.2)||s.n==="Stella Polare")&&!(sel&&sel.id===s.n)&&s.h[2]>.03){const p=P(s.h);if(p)text(s.n,p[0]+9,p[1]+5,{f:`${14+big}px ${body}`,col:"#fff4dd"})}}
  }
+ arrow();
+}
+function arrow(){ // verso l'oggetto scelto, se è fuori dallo schermo
+ if(!follow||!S.sel||pos(S.sel).alt<-2)return;
+ const o=pos(S.sel),p=P(dir(o.az,o.alt),true),m=30;
+ if(p[0]>m&&p[0]<W-m&&p[1]>Math.min(110,H*.25)&&p[1]<cy()*1.6)return;
+ const a=Math.atan2(p[1]-cy(),p[0]-W/2),r=Math.min(W*.36,cy()*.6);
+ g.save();g.translate(W/2+Math.cos(a)*r,Math.max(Math.min(150,H*.35),cy()+Math.sin(a)*r));g.rotate(a);
+ g.fillStyle="#ff8a73";g.strokeStyle="#06232a";g.lineWidth=3;
+ g.beginPath();g.moveTo(26,0);g.lineTo(-14,-18);g.lineTo(-5,0);g.lineTo(-14,18);g.closePath();g.stroke();g.fill();g.restore();
 }
 function moon(p,o){
  const r=Math.max(13,K*.0045);
@@ -194,8 +204,9 @@ const paint=()=>{if(!busy){busy=true;requestAnimationFrame(draw)}};
 
 /* ---------- movimento della vista ---------- */
 const clampV=()=>{V.az=(V.az%360+360)%360;V.alt=Math.max(4,Math.min(88,V.alt));V.fov=Math.max(16,Math.min(130,V.fov))};
-let fly=0;
+let fly=0,follow=false,trim=0; // follow: la vista segue il telefono; trim: correzione a mano della bussola
 function goTo(az,alt,fov){
+ if(follow){paint();return} // decide il telefono: una freccia indica dove puntarlo
  const id=++fly,a={...V},da=((az-V.az)%360+540)%360-180,t0=performance.now(),ms=calm.matches?0:1500;
  const step=n=>{if(id!==fly)return;const x=ms?Math.min(1,(n-t0)/ms):1,e=x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
   V.az=a.az+da*e;V.alt=a.alt+(alt-a.alt)*e;V.fov=a.fov+(fov-a.fov)*e+Math.sin(x*Math.PI)*Math.min(18,Math.abs(da)/6);clampV();paint();if(x<1)requestAnimationFrame(step)};
@@ -356,7 +367,7 @@ const zoomBy=k=>{fly++;V.fov*=k;clampV();paint()};
 $("zin").onclick=()=>zoomBy(.75);$("zout").onclick=()=>zoomBy(1.33);
 cv.addEventListener("wheel",e=>{e.preventDefault();zoomBy(Math.exp(Math.max(-60,Math.min(60,e.deltaY))*.003))},{passive:false});
 cv.addEventListener("keydown",e=>{const s=V.fov/10,m={ArrowLeft:[-s,0],ArrowRight:[s,0],ArrowUp:[0,s],ArrowDown:[0,-s]}[e.key];
- if(m){fly++;V.az+=m[0];V.alt+=m[1];clampV();paint();e.preventDefault()}else if(e.key==="+"||e.key==="=")zoomBy(.8);else if(e.key==="-")zoomBy(1.25)});
+ if(m){fly++;V.az+=m[0];if(follow)trim+=m[0];else V.alt+=m[1];clampV();paint();e.preventDefault()}else if(e.key==="+"||e.key==="=")zoomBy(.8);else if(e.key==="-")zoomBy(1.25)});
 
 /* trascinamento, pizzico e tocco */
 const pt=new Map();let moved=0,pinch=0;
@@ -366,7 +377,7 @@ cv.addEventListener("pointermove",e=>{
  const p=pt.get(e.pointerId);if(!p)return;const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;
  if(pt.size===2){const s=spread();if(s>0&&pinch>0)zoomBy(pinch/s);pinch=s;return}
  moved+=Math.abs(dx)+Math.abs(dy);if(moved<5)return;
- const k=1/(K*D);V.az-=dx*k/Math.max(.25,Math.cos(V.alt*D));V.alt+=dy*k;clampV();paint();
+ const k=1/(K*D);const da=dx*k/Math.max(.25,Math.cos(V.alt*D));V.az-=da;if(follow)trim-=da;else V.alt+=dy*k;clampV();paint();
 });
 const up=e=>{const had=pt.delete(e.pointerId);if(had&&e.type==="pointerup"&&moved<5&&!pt.size){const r=cv.getBoundingClientRect();tap(e.clientX-r.left,e.clientY-r.top)}};
 cv.addEventListener("pointerup",up);cv.addEventListener("pointercancel",up);
@@ -383,6 +394,52 @@ function tap(x,y){
  if(hit)select(hit,false);
 }
 
+/* ---------- la vista segue il telefono ---------- */
+// Direzione guardata dal retro del telefono, dagli angoli W3C (alpha, beta, gamma)
+function pointing(al,be,ga,screen){
+ const[sa,ca,sb,cb,sg,cg]=[al,be,ga].flatMap(x=>[Math.sin(x*D),Math.cos(x*D)]);
+ const x=[ca*cg-sa*sb*sg,cg*sa+ca*sb*sg,-cb*sg],y=[-cb*sa,ca*cb,sb],f=[-(cg*sa*sb+ca*sg),-(sa*sg-ca*cg*sb),-cb*cg]; // est, nord, alto
+ const c=Math.cos(screen*D),s=Math.sin(screen*D),up=y.map((v,i)=>v*c+x[i]*s);
+ // a telefono piatto o puntato allo zenit l'azimut viene dal bordo alto dello schermo
+ const e=f[0]-f[2]*up[0],n=f[1]-f[2]*up[1];
+ return{az:(Math.atan2(e,n)/D+360)%360,alt:Math.asin(Math.max(-1,Math.min(1,f[2])))/D};
+}
+const arc=(a,b)=>((a-b)%360+540)%360-180; // differenza tra due angoli, da -180 a 180
+let compass=null,absolute=false,first=true,alive=0,said="";
+const hint=s=>{if(s===said)return;said=s;$("hint").textContent=s;$("hint").hidden=!s};
+function sensor(e){
+ if(!follow||e.alpha===null||e.beta===null)return;
+ const ios=typeof e.webkitCompassHeading==="number",abs=e.type==="deviceorientationabsolute"||e.absolute===true;
+ if(abs)absolute=true;else if(absolute&&!ios)return;
+ const p=pointing(e.alpha,e.beta,e.gamma||0,window.screen.orientation?.angle??window.orientation??0);
+ if(ios){ // su iPhone alpha parte da zero: la bussola arriva a parte ed è affidabile se il telefono non è verticale
+  if(e.webkitCompassAccuracy>=0&&(compass===null||p.alt<-25)){
+   const q=pointing(e.alpha,e.beta,e.gamma||0,0),o=arc(e.webkitCompassHeading,q.az);
+   compass=compass===null?o:compass+arc(o,compass)*.05;
+  }
+  p.az+=compass||0;
+ }
+ alive=performance.now();
+ const da=arc(p.az+trim,V.az),dh=Math.max(4,Math.min(88,p.alt))-V.alt,k=first?1:Math.min(.6,.12+Math.hypot(da*Math.cos(V.alt*D),dh)/50);
+ first=false;V.az+=da*k;V.alt+=dh*k;clampV();paint();
+ hint(ios&&compass===null||!ios&&!absolute?"Bussola non disponibile: trascina il cielo di lato per allinearlo.":`${comp(V.az)}, ${Math.round(V.alt/5)*5}° di altezza. Se non coincide con il cielo vero, trascina di lato.`);
+}
+const KINDS=["deviceorientationabsolute","deviceorientation"];
+function unfollow(msg=""){follow=false;for(const k of KINDS)removeEventListener(k,sensor);$("follow").setAttribute("aria-pressed",false);hint(msg);paint()}
+async function startFollow(){
+ try{ // iPhone chiede il permesso, e solo dopo un tocco
+  if(DeviceOrientationEvent.requestPermission&&await DeviceOrientationEvent.requestPermission()!=="granted")return unfollow("Permesso negato. Per riprovare, chiudi e riapri la pagina, poi consenti l'accesso a movimento e orientamento.");
+ }catch{return unfollow("Non riesco a leggere i sensori del telefono.")}
+ stop();fly++;follow=true;first=true;compass=null;absolute=false;trim=0;alive=0;V.fov=Math.min(V.fov,75);
+ $("follow").setAttribute("aria-pressed",true);hint("Punta il retro del telefono verso il cielo.");
+ const n=Date.now();if(bodyAt("Sun",n).alt<-6&&Math.abs(n-S.t)>6e4){setNight(n);S.t=n;compute();plan();clock();render(true)} // se è buio, il cielo di adesso
+ for(const k of KINDS)addEventListener(k,sensor);
+ setTimeout(()=>{if(follow&&!alive)unfollow("Questo dispositivo non fornisce la bussola alla pagina.")},3000);
+ paint();
+}
+$("follow").hidden=!(window.DeviceOrientationEvent&&matchMedia("(any-pointer:coarse)").matches&&window===window.top);
+$("follow").onclick=()=>follow?unfollow():startFollow();
+
 const ro=new ResizeObserver(()=>{const r=cv.getBoundingClientRect(),k=Math.min(2,devicePixelRatio||1);W=r.width;H=r.height;cv.width=W*k;cv.height=H*k;g.setTransform(k,0,0,k,0,0);draw()});
 
 function start(d){
@@ -396,5 +453,5 @@ function start(d){
 const hot=window.claude?.hot;
 hot?.snapshot?.(()=>({t:S.t,night:S.night,lines:S.lines,names:S.names,sel:S.sel,view:S.view,step:S.step,tour,V:{...V},place,gps}));
 if(hot?.ready)hot.ready(start);else start(hot?.data);
-window.cielo={S,V,sky,conOf,starOf,bodyAt,azalt,select}; // per le verifiche
+window.cielo={S,V,sky,conOf,starOf,bodyAt,azalt,select,pointing}; // per le verifiche
 }
